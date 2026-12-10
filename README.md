@@ -142,6 +142,17 @@ VITE_FIREBASE_AUTH_DOMAIN=your_auth_domain
 VITE_FIREBASE_PROJECT_ID=your_project_id
 ```
 
+### JioTV Go (optional, local only)
+
+YoTV can merge in channels from your own [JioTV Go](https://github.com/JioTV-Go/jiotv_go) server. JioTV Go is a separate program you run yourself; it logs in to JioTV with your Jio number (OTP) and serves the channels as a playlist with playable stream URLs. YoTV never sees your credentials, they stay in JioTV Go's own files.
+
+1. Download the `jiotv_go` binary for your OS from [the latest release](https://github.com/JioTV-Go/jiotv_go/releases/latest) (no Go install needed), or run it with Docker (`ghcr.io/jiotv-go/jiotv_go`, port 5001).
+2. Start it and log in: open http://localhost:5001/ and sign in with your Jio number + OTP (or `jiotv_go login otp` in a terminal first).
+3. Run YoTV dev (`npm run dev`). It picks up `http://localhost:5001` automatically in dev and adds the JioTV channels (`jiotv-...` ids, network badge "JioTV") to the grid. If JioTV Go is not running, YoTV simply skips it.
+4. To point YoTV at a different server, copy `.env.example` to `.env.local` and set `VITE_JIOTV_BASE_URL`.
+
+Production note: a deployed https build cannot fetch `http://localhost:5001` (mixed content), so host JioTV Go behind an https URL (its own TLS flags or a reverse proxy) and set `VITE_JIOTV_BASE_URL` to that at build time. Never publish a server logged in with your credentials for other people to use.
+
 ### Build Configuration
 
 The project uses Vite for building. Configuration can be found in:

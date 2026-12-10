@@ -1,0 +1,25 @@
+{
+  "name": "YoTV",
+  "short_name": "YoTV",
+  "description": "Watch live TV channels from around the world, free in your browser.",
+  "id": "/yotv/",
+  "start_url": "/yotv/",
+  "scope": "/yotv/",
+  "display": "standalone",
+  "background_color": "#0d1326",
+  "theme_color": "#0d1326",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

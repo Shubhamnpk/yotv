@@ -4,8 +4,8 @@ export const isValidStreamUrl = (url: string): boolean => {
   // Check for m3u8 streams
   if (url.includes('.m3u8')) return true;
   
-  // Check for DASH mpd streams
-  if (url.includes('.mpd')) return true;
+  // Check for DASH mpd streams (incl. JioTV Go /live/mpd/:id, no extension)
+  if (url.includes('.mpd') || url.includes('/live/mpd/')) return true;
   
   // Check for YouTube URLs
   const youtubePatterns = [
@@ -28,5 +28,5 @@ export const isYouTubeUrl = (url: string): boolean => {
 };
 
 export const isDashUrl = (url: string): boolean => {
-  return url.includes('.mpd');
+  return url.includes('.mpd') || url.includes('/live/mpd/');
 };

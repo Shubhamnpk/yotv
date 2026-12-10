@@ -1,11 +1,12 @@
 import { useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { RadioTower, Sparkles, Grid, List, History } from 'lucide-react';
+import { RadioTower, Sparkles, Grid, List, History, BadgeCheck } from 'lucide-react';
 import QuickFilters from '../QuickFilters';
 import ChannelGrid from '../ChannelGrid';
 import ChannelCard from '../ChannelCard';
 import type { Channel, Category } from '../../types';
 import useStore from '../../store/useStore';
+import { useData } from '../../context/DataContext';
 import { cn } from '../../utils/cn';
 
 interface ChannelSectionProps {
@@ -28,18 +29,23 @@ export function ChannelSection({
   totalCount,
 }: ChannelSectionProps) {
   const { settings, updateUISettings } = useStore();
+  const { validChannels } = useData();
+  const workingOnly = settings.ui.workingOnly ?? false;
   const categoryName = selectedCategory
     ? categories.find((category) => category.id === selectedCategory)?.name
     : null;
 
-  // Resolve recently watched channel objects from store history
+  // Resolve recently watched against the full catalogue, not the
+  // paged display slice: most history entries are not in the first
+  // 50/preview, so the rail used to come up nearly empty.
   const recentlyWatched = useMemo(() => {
     if (!settings.watchHistory) return [];
+    const byId = new Map(validChannels.map((c) => [c.id, c]));
     return settings.watchHistory
-      .map((item) => channels.find((c) => c.id === item.channelId))
+      .map((item) => byId.get(item.channelId))
       .filter((c): c is Channel => !!c)
       .slice(0, 10);
-  }, [settings.watchHistory, channels]);
+  }, [settings.watchHistory, validChannels]);
 
   return (
     <motion.div
@@ -52,28 +58,44 @@ export function ChannelSection({
       {/* Welcome & Counter Header Card */}
       <section className="overflow-hidden rounded-2xl border border-border/50 bg-card/30 shadow-md backdrop-blur-md relative">
         <div className="absolute inset-0 bg-gradient-to-r from-primary/5 via-transparent to-transparent pointer-events-none" />
-        <div className="flex flex-col gap-5 p-6 sm:flex-row sm:items-center sm:justify-between relative z-10">
+        <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-5 sm:p-6 relative z-10">
           <div className="max-w-2xl">
             <div className="mb-2 flex items-center gap-2 text-sm font-semibold tracking-wide uppercase text-primary">
               <Sparkles className="h-4 w-4" />
               <span>{categoryName || (searchQuery ? 'Search View' : 'Global Streams')}</span>
             </div>
-            <h2 className="text-3xl font-extrabold tracking-tight text-foreground sm:text-4xl">
+            <h2 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-4xl">
               {categoryName || (searchQuery ? `Results for "${searchQuery}"` : 'Your Gateway to Global TV')}
             </h2>
-            <p className="mt-2 text-sm text-muted-foreground max-w-lg">
+            <p className="mt-2 hidden text-sm text-muted-foreground max-w-lg sm:block">
               Enjoy lightning-fast IPTV streaming. Switch layout view modes, filter categories, and mark your favorite streams.
             </p>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+            {/* Verified working only: uses the stream health cache */}
+            <button
+              type="button"
+              aria-pressed={workingOnly}
+              onClick={() => updateUISettings({ workingOnly: !workingOnly })}
+              className={cn(
+                "flex min-h-11 items-center gap-2 rounded-xl border px-3 text-xs font-bold shadow-inner transition-all",
+                workingOnly
+                  ? "border-primary/50 bg-primary text-primary-foreground"
+                  : "border-border/60 bg-background/50 text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <BadgeCheck className="h-4 w-4" />
+              Verified working only
+            </button>
+
             {/* Grid vs List view Toggle */}
             <div className="flex items-center gap-1 rounded-xl border border-border/60 bg-background/50 p-1 shadow-inner">
               <button
                 type="button"
                 onClick={() => updateUISettings({ viewMode: 'grid' })}
                 className={cn(
-                  "p-2 rounded-lg transition-all duration-200",
+                  "flex min-h-11 min-w-11 items-center justify-center rounded-lg transition-all duration-200",
                   settings.ui.viewMode === 'grid'
                     ? "bg-primary text-primary-foreground shadow"
                     : "text-muted-foreground hover:text-foreground"
@@ -87,7 +109,7 @@ export function ChannelSection({
                 type="button"
                 onClick={() => updateUISettings({ viewMode: 'list' })}
                 className={cn(
-                  "p-2 rounded-lg transition-all duration-200",
+                  "flex min-h-11 min-w-11 items-center justify-center rounded-lg transition-all duration-200",
                   settings.ui.viewMode === 'list'
                     ? "bg-primary text-primary-foreground shadow"
                     : "text-muted-foreground hover:text-foreground"

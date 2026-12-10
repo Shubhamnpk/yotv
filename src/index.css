@@ -475,3 +475,29 @@ body {
 .mobile-spacing {
   @apply space-y-4 sm:space-y-6;
 }
+
+/* Touch and installed-app polish */
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a,
+input,
+select {
+  touch-action: manipulation;
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ambient-glow-pulse {
+    animation: none;
+  }
+}

@@ -26,14 +26,14 @@ export function Header({
   countries = []
 }: HeaderProps) {
   return (
-    <header className="sticky top-0 z-30 border-b border-border/70 bg-background/85 shadow-sm backdrop-blur-xl">
+    <header className="pt-safe sticky top-0 z-30 border-b border-border/70 bg-background/85 shadow-sm backdrop-blur-xl">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex h-16 items-center justify-between gap-3">
           <div className="flex items-center gap-4">
             <button
               type="button"
               onClick={onMobileMenuOpen}
-              className="flex h-10 w-10 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground transition hover:text-foreground lg:hidden"
+              className="flex h-11 w-11 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground transition hover:text-foreground lg:hidden"
               aria-label="Open menu"
             >
               <Menu className="h-5 w-5" />
@@ -58,7 +58,7 @@ export function Header({
             <button
               type="button"
               onClick={onMobileSearchOpen}
-              className="flex h-10 w-10 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground transition hover:text-foreground"
+              className="flex h-11 w-11 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground transition hover:text-foreground"
               aria-label="Search"
             >
               <Search className="h-5 w-5" />

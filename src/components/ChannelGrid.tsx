@@ -1,8 +1,10 @@
+import { useMemo } from 'react';
 import { MonitorPlay } from 'lucide-react';
 import type { Channel } from '../types';
 import ChannelCard from './ChannelCard';
 import FavoriteChannels from './FavoriteChannels';
 import useStore from '../store/useStore';
+import { useData } from '../context/DataContext';
 
 interface ChannelGridProps {
   channels: Channel[];
@@ -18,9 +20,15 @@ export default function ChannelGrid({
   onChannelSelect
 }: ChannelGridProps) {
   const { settings } = useStore();
-  const favoriteChannels = channels.filter((channel) =>
-    settings.favorites.includes(channel.id)
-  );
+  const { validChannels } = useData();
+  // Favorites resolve against the full catalogue: resolving against
+  // the paged display slice hid every favorite past the first 50.
+  const favoriteChannels = useMemo(() => {
+    const byId = new Map(validChannels.map((c) => [c.id, c]));
+    return settings.favorites
+      .map((id) => byId.get(id))
+      .filter((c): c is Channel => !!c);
+  }, [settings.favorites, validChannels]);
   const nonFavoriteChannels = channels.filter((channel) =>
     !settings.favorites.includes(channel.id)
   );
@@ -60,8 +68,8 @@ export default function ChannelGrid({
 
         <div className={
           viewMode === 'list'
-            ? "grid grid-cols-1 md:grid-cols-2 gap-3"
-            : "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3"
+            ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3"
+            : "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-3"
         }>
 
           {nonFavoriteChannels.map((channel) => (

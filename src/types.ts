@@ -58,6 +58,8 @@ export interface Stream {
   drm?: {
     clearKeys?: Record<string, string>;
   };
+  // Widevine license URL for DRM DASH streams (JioTV Go /live/key/:id)
+  licenseUrl?: string;
 }
 
 // Guide interface based on https://iptv-org.github.io/api/guides.json

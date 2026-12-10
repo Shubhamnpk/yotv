@@ -41,7 +41,7 @@ export default function QuickFilters({
           whileTap={{ scale: 0.95 }}
           onClick={() => onCategoryChange(null)}
           className={cn(
-            'px-4 py-2 text-xs font-bold uppercase tracking-wider rounded-xl transition-all duration-300 flex-shrink-0 snap-start shadow-sm',
+            'inline-flex min-h-11 items-center px-4 py-2.5 text-xs font-bold uppercase tracking-wider rounded-xl transition-all duration-300 flex-shrink-0 snap-start shadow-sm',
             selectedCategory === null
               ? 'bg-primary text-primary-foreground font-extrabold ring-2 ring-primary/20'
               : 'bg-card border border-border/50 text-muted-foreground hover:text-foreground hover:bg-card/80'
@@ -57,7 +57,7 @@ export default function QuickFilters({
             whileTap={{ scale: 0.95 }}
             onClick={() => onCategoryChange(item.id)}
             className={cn(
-              'px-4 py-2 text-xs font-bold uppercase tracking-wider rounded-xl transition-all duration-300 flex-shrink-0 snap-start shadow-sm',
+              'inline-flex min-h-11 items-center px-4 py-2.5 text-xs font-bold uppercase tracking-wider rounded-xl transition-all duration-300 flex-shrink-0 snap-start shadow-sm',
               selectedCategory === item.id
                 ? 'bg-primary text-primary-foreground font-extrabold ring-2 ring-primary/20'
                 : 'bg-card border border-border/50 text-muted-foreground hover:text-foreground hover:bg-card/80'

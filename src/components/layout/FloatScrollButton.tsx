@@ -36,7 +36,7 @@ export default function FloatScrollButton() {
       {showButton && (
         <button
           onClick={handleClick}
-          className="fixed bottom-4 right-4 z-40 flex items-center justify-center w-12 h-12 bg-primary text-primary-foreground rounded-full shadow-lg hover:opacity-90 transition-opacity"
+          className="fixed right-4 z-40 flex items-center justify-center w-12 h-12 bg-primary text-primary-foreground rounded-full shadow-lg hover:opacity-90 transition-opacity [bottom:calc(1rem_+_env(safe-area-inset-bottom))]"
           aria-label={isAtTop ? 'Scroll to bottom' : 'Scroll to top'}
         >
           {isAtTop ? <ArrowDown className="w-6 h-6" /> : <ArrowUp className="w-6 h-6" />}

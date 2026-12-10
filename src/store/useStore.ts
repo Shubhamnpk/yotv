@@ -32,6 +32,8 @@ interface UISettings {
   showChannelLogos: boolean;
   showChannelNumbers: boolean;
   viewMode: 'grid' | 'list';
+  /** Only show channels with a currently verified working stream. */
+  workingOnly?: boolean;
 }
 
 interface PrivacySettings {

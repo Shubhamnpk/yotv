@@ -20,8 +20,10 @@ export default function FavoriteButton({
       whileHover={{ scale: 1.1 }}
       whileTap={{ scale: 0.9 }}
       onClick={onClick}
+      aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+      aria-pressed={isFavorite}
       className={cn(
-        'group flex items-center gap-2 p-2 rounded-full',
+        'group flex min-h-10 min-w-10 items-center justify-center gap-2 p-2.5 rounded-full',
         'bg-white/10 backdrop-blur-sm',
         'transition-all duration-200',
         isFavorite ? 'text-red-500' : 'text-white hover:text-red-500',

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, useMemo, ReactNode, useCallback } from 'react';
+import { createContext, useContext, useEffect, useState, useMemo, useRef, ReactNode, useCallback } from 'react';
 import {
   fetchChannels,
   fetchStreams,
@@ -14,6 +14,18 @@ import useStore from '../store/useStore';
 import { applyTheme } from '../utils/themeUtils';
 import youtubeSourcesData from '../data/youtube-sources.json';
 import dashSourcesData from '../data/dash-sources.json';
+import { fetchJiotvCatalog } from '../jiotv';
+import {
+  freshHealth,
+  loadHealthCache,
+  probeStreamUrl,
+  saveHealthCache,
+  type StreamHealth,
+} from '../utils/streamHealth';
+import { isYouTubeUrl } from '../utils/streamUtils';
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const PROBE_WORKERS = 6;
 
 interface DataContextValue {
   channels: Channel[];
@@ -30,6 +42,14 @@ interface DataContextValue {
   loadMoreChannels: () => void;
   getChannelById: (id: string) => Channel | undefined;
   getStreamsForChannel: (channelId: string) => Stream[];
+  /** Fresh playback verdicts per stream URL. Missing entry means unchecked. */
+  streamHealth: Map<string, StreamHealth>;
+  /** Player reports its own outcome here: real playback beats any probe. */
+  recordStreamResult: (url: string, ok: boolean, latencyMs?: number) => void;
+  /** Forget verdicts (manual retry): the URL is probed/played afresh. */
+  clearStreamHealth: (urls: string[]) => void;
+  /** Queue channels for immediate background probing (watch-page suggestions). */
+  probeChannelsNow: (channelIds: string[]) => void;
   searchQuery: string;
   setSearchQuery: (query: string) => void;
   selectedCategory: string | null;
@@ -82,6 +102,55 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [itemsToShow, setItemsToShow] = useState(PAGE_SIZE);
   const { settings } = useStore();
 
+  // ── Stream health: probe verdicts, cached across visits ──────────────
+  // The ref is the live copy the background workers write to; React state
+  // is flushed from it a few times a second so probing never re-renders
+  // the whole grid per result.
+  const healthRef = useRef<Map<string, StreamHealth> | null>(null);
+  if (healthRef.current === null) healthRef.current = loadHealthCache();
+  const [streamHealth, setStreamHealth] = useState<Map<string, StreamHealth>>(
+    () => healthRef.current as Map<string, StreamHealth>
+  );
+  const flushTimerRef = useRef<number | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+
+  const scheduleHealthFlush = useCallback(() => {
+    if (flushTimerRef.current === null) {
+      flushTimerRef.current = window.setTimeout(() => {
+        flushTimerRef.current = null;
+        setStreamHealth(new Map(healthRef.current as Map<string, StreamHealth>));
+      }, 250);
+    }
+    if (saveTimerRef.current === null) {
+      saveTimerRef.current = window.setTimeout(() => {
+        saveTimerRef.current = null;
+        saveHealthCache(healthRef.current as Map<string, StreamHealth>);
+      }, 1000);
+    }
+  }, []);
+
+  const recordStreamResult = useCallback(
+    (url: string, ok: boolean, latencyMs = 0) => {
+      if (!url) return;
+      (healthRef.current as Map<string, StreamHealth>).set(url, {
+        status: ok ? 'ok' : 'dead',
+        latencyMs,
+        checkedAt: Date.now(),
+      });
+      scheduleHealthFlush();
+    },
+    [scheduleHealthFlush]
+  );
+
+  const clearStreamHealth = useCallback(
+    (urls: string[]) => {
+      const cache = healthRef.current as Map<string, StreamHealth>;
+      urls.forEach((url) => cache.delete(url));
+      scheduleHealthFlush();
+    },
+    [scheduleHealthFlush]
+  );
+
   useEffect(() => {
     applyTheme(settings.theme);
   }, [settings.theme]);
@@ -109,19 +178,29 @@ export function DataProvider({ children }: { children: ReactNode }) {
     const abortController = new AbortController();
 
     const fetchData = async () => {
+      // Each fetch settles on its own: one dead endpoint (or a flaky
+      // connection to one) used to blank the whole app. Phase 1 loads
+      // only what the first paint needs; logos/languages/countries
+      // enrich the grid afterwards instead of blocking it.
+      const settle = async (promise: Promise<unknown>): Promise<unknown> => {
+        try {
+          return await promise;
+        } catch (error) {
+          console.error('Catalogue fetch failed, continuing without it:', error);
+          return null;
+        }
+      };
+      const apiChannelIds = new Set<string>();
+
       try {
-        const [channelsData, streamsData, categoriesData, languagesData, countriesData, logosData] =
-          await Promise.all([
-            fetchChannels(),
-            fetchStreams(),
-            fetchCategories(),
-            fetchLanguages(),
-            fetchCountries(),
-            fetchLogos(),
-          ]).catch((error) => {
-            console.error('Error fetching data:', error);
-            return [[], [], [], [], [], []];
-          });
+        const [channelsRaw, streamsRaw, categoriesRaw] = await Promise.all([
+          settle(fetchChannels()),
+          settle(fetchStreams()),
+          settle(fetchCategories()),
+        ]);
+        const channelsData = (channelsRaw as Channel[] | null) ?? [];
+        const streamsData = (streamsRaw as Stream[] | null) ?? [];
+        const categoriesData = (categoriesRaw as Category[] | null) ?? [];
 
         if (abortController.signal.aborted) return;
 
@@ -139,24 +218,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
         });
         const apiStreams = Array.from(streamByChannel.values()).flat();
 
+        // Phase 1 enrichment maps start empty; phase 2 (below, after
+        // first paint) fills them and merges the results into state.
         const countryCodeToName = new Map<string, string>();
         const countryLanguages = new Map<string, string[]>();
         const countryNameToCode = new Map<string, string>();
-        countriesData.forEach((country: Country) => {
-          countryCodeToName.set(country.code.toUpperCase(), country.name);
-          countryLanguages.set(country.code, country.languages);
-          countryNameToCode.set(country.name, country.code);
-        });
-
         const langCodeToName = new Map<string, string>();
-        languagesData.forEach((lang: Language) => {
-          langCodeToName.set(lang.code.toLowerCase(), lang.name);
-        });
-
         const logoByChannelId = new Map<string, string>();
-        logosData.forEach((logo: { channel: string; url: string }) => {
-          logoByChannelId.set(logo.channel, logo.url);
-        });
 
         const channelsWithStreams = new Set(streamByChannel.keys());
         const apiChannels = channelsData
@@ -173,6 +241,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
               logo: logoByChannelId.get(channel.id),
             };
           });
+        apiChannels.forEach((channel) => apiChannelIds.add(channel.id));
 
         const youtubeChannels = youtubeSourcesData.sources.map((source) => {
           const countryCode = countryNameToCode.get(source.country) || source.country;
@@ -240,13 +309,73 @@ export function DataProvider({ children }: { children: ReactNode }) {
         setChannels([...apiChannels, ...youtubeChannels, ...dashChannels]);
         setStreams([...apiStreams, ...youtubeStreams, ...dashStreams]);
         setCategories(categoriesData);
-        setLanguages(languagesData);
-        setCountries(countriesData);
       } finally {
         if (!abortController.signal.aborted) {
           setLoading(false);
         }
       }
+
+      // Phase 2: language/country metadata and the (large) logos file.
+      // Merges into the already painted grid; failures simply leave the
+      // phase 1 channels as they are.
+      void (async () => {
+        const [languagesRaw, countriesRaw, logosRaw] = await Promise.all([
+          settle(fetchLanguages()),
+          settle(fetchCountries()),
+          settle(fetchLogos()),
+        ]);
+        if (abortController.signal.aborted) return;
+
+        const languagesData = (languagesRaw as Language[] | null) ?? [];
+        const countriesData = (countriesRaw as Country[] | null) ?? [];
+        const logosData = (logosRaw as { channel: string; url: string }[] | null) ?? [];
+        if (languagesData.length === 0 && countriesData.length === 0 && logosData.length === 0) {
+          return;
+        }
+        if (languagesData.length > 0) setLanguages(languagesData);
+        if (countriesData.length > 0) setCountries(countriesData);
+
+        const countryCodeToName = new Map<string, string>();
+        const countryLanguages = new Map<string, string[]>();
+        const countryNameToCode = new Map<string, string>();
+        countriesData.forEach((country: Country) => {
+          countryCodeToName.set(country.code.toUpperCase(), country.name);
+          countryLanguages.set(country.code, country.languages);
+          countryNameToCode.set(country.name, country.code);
+        });
+        const langCodeToName = new Map<string, string>();
+        languagesData.forEach((lang: Language) => {
+          langCodeToName.set(lang.code.toLowerCase(), lang.name);
+        });
+        const logoByChannelId = new Map<string, string>();
+        logosData.forEach((logo) => logoByChannelId.set(logo.channel, logo.url));
+
+        setChannels((prev) =>
+          prev.map((channel) => {
+            if (apiChannelIds.has(channel.id)) {
+              const rawLangs = countryLanguages.get(channel.country) || [];
+              return {
+                ...channel,
+                countryName:
+                  countryCodeToName.get(channel.country.toUpperCase()) || channel.country,
+                languageNames: rawLangs.map(
+                  (code) => langCodeToName.get(code.toLowerCase()) || code
+                ),
+                languages: rawLangs,
+                logo: logoByChannelId.get(channel.id) || channel.logo,
+              };
+            }
+            // Bundled/JioTV channels: only repair country code/name,
+            // their own languages and logos are already correct.
+            const code =
+              countryNameToCode.get(channel.country) ||
+              channel.country.toUpperCase();
+            const name = countryCodeToName.get(code);
+            if (!name) return channel;
+            return { ...channel, country: code, countryName: name };
+          })
+        );
+      })();
     };
 
     fetchData();
@@ -254,28 +383,123 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return () => abortController.abort();
   }, []);
 
+  // Optional JioTV Go source: runs after the main load so it can never block
+  // or overwrite it, and stays silent when the server is not running.
+  useEffect(() => {
+    if (loading) return;
+    let cancelled = false;
+
+    fetchJiotvCatalog().then(({ channels: jioChannels, streams: jioStreams }) => {
+      if (cancelled || jioChannels.length === 0) return;
+      setChannels((prev) => [
+        ...prev,
+        ...jioChannels.filter((c) => !prev.some((p) => p.id === c.id)),
+      ]);
+      setStreams((prev) => [
+        ...prev,
+        ...jioStreams.filter((s) => !prev.some((p) => p.channel === s.channel && p.url === s.url)),
+      ]);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [loading]);
+
+  const streamsByChannel = useMemo(() => {
+    const map = new Map<string, Stream[]>();
+    streams.forEach((stream) => {
+      if (!stream.channel) return;
+      const existing = map.get(stream.channel);
+      if (existing) existing.push(stream);
+      else map.set(stream.channel, [stream]);
+    });
+    return map;
+  }, [streams]);
+
+  // Visible channels are ranked verified-first, then unchecked, and a
+  // channel whose every probed stream is dead drops out entirely, so the
+  // grid fills with streams known to play while the rest are still being
+  // checked in the background. Favorites and recent history are never
+  // hidden: they may just be having a bad half hour (dead verdicts expire
+  // after 30 minutes), and the user picked them on purpose.
   const validChannels = useMemo(() => {
-    return channels.filter((channel) =>
-      streams.some((stream) => stream.channel === channel.id)
-    );
-  }, [channels, streams]);
+    const now = Date.now();
+    const exempt = new Set<string>([
+      ...settings.favorites,
+      ...settings.watchHistory.map((item) => item.channelId),
+    ]);
+
+    const ranks = new Map<string, { rank: number; latency: number }>();
+    channels.forEach((channel) => {
+      const channelStreams = streamsByChannel.get(channel.id) || [];
+      let bestLatency = Infinity;
+      let sawDead = false;
+      let sawUnknown = false;
+      for (const stream of channelStreams) {
+        const health = freshHealth(streamHealth, stream.url, now);
+        if (health?.status === 'ok') {
+          bestLatency = Math.min(bestLatency, health.latencyMs || Infinity);
+        } else if (health?.status === 'dead') {
+          sawDead = true;
+        } else {
+          sawUnknown = true;
+        }
+      }
+      const rank =
+        bestLatency !== Infinity ? 0 : sawDead && !sawUnknown ? 2 : 1;
+      ranks.set(channel.id, { rank, latency: bestLatency });
+    });
+
+    return channels
+      .filter((channel) => {
+        if (!streamsByChannel.has(channel.id)) return false;
+        if (exempt.has(channel.id)) return true;
+        return (ranks.get(channel.id)?.rank ?? 1) < 2;
+      })
+      .sort((a, b) => {
+        const ra = ranks.get(a.id) ?? { rank: 1, latency: Infinity };
+        const rb = ranks.get(b.id) ?? { rank: 1, latency: Infinity };
+        if (ra.rank !== rb.rank) return ra.rank - rb.rank;
+        return ra.latency - rb.latency;
+      });
+  }, [channels, streamsByChannel, streamHealth, settings.favorites, settings.watchHistory]);
 
   const filteredChannels = useMemo(() => {
     let result = searchQuery ? filterChannels(validChannels, searchQuery) : validChannels;
+    const workingOnly = settings.ui.workingOnly ?? false;
     result = result.filter((channel) => {
       const matchesCategory =
         !selectedCategory || channel.categories.includes(selectedCategory);
       const matchesLanguage =
         !selectedLanguage || (channel.languages && channel.languages.includes(selectedLanguage));
-      const matchesPreferences =
-        (settings.preferredCategories.length === 0 ||
-        channel.categories.some((cat) =>
-          settings.preferredCategories.includes(cat)
-        )) &&
-        (settings.preferredCountries.length === 0 ||
-        settings.preferredCountries.includes(channel.country));
-      return matchesCategory && matchesLanguage && matchesPreferences;
+      const matchesWorking =
+        !workingOnly ||
+        (streamsByChannel.get(channel.id) || []).some(
+          (stream) => freshHealth(streamHealth, stream.url)?.status === 'ok'
+        );
+      return matchesCategory && matchesLanguage && matchesWorking;
     });
+
+    // Preferences used to hard-filter the catalogue, which silently
+    // hid everything outside the onboarding picks. Now they only pull
+    // matching channels to the front of their health rank group.
+    const hasCategoryPrefs = settings.preferredCategories.length > 0;
+    const hasCountryPrefs = settings.preferredCountries.length > 0;
+    if (hasCategoryPrefs || hasCountryPrefs) {
+      const matchesPreferences = (channel: Channel) =>
+        (!hasCategoryPrefs ||
+          channel.categories.some((cat) =>
+            settings.preferredCategories.includes(cat)
+          )) &&
+        (!hasCountryPrefs ||
+          settings.preferredCountries.includes(channel.country));
+      const boosted = result.filter(matchesPreferences);
+      if (boosted.length > 0 && boosted.length < result.length) {
+        const boostedIds = new Set(boosted.map((channel) => channel.id));
+        result = [...boosted, ...result.filter((channel) => !boostedIds.has(channel.id))];
+      }
+    }
     return result;
   }, [
     validChannels,
@@ -284,7 +508,123 @@ export function DataProvider({ children }: { children: ReactNode }) {
     selectedLanguage,
     settings.preferredCategories,
     settings.preferredCountries,
+    settings.ui.workingOnly,
+    streamsByChannel,
+    streamHealth,
   ]);
+
+  // ── Background stream prober ─────────────────────────────────────────
+  // Probing thousands of streams up front would take minutes, so workers
+  // check channels in priority order: favorites and history first, then
+  // whatever the user is looking at (search/filter hits jump the queue),
+  // then the rest of the catalogue while the tab stays visible. One
+  // working stream per channel is enough to list it, so probing stops at
+  // the first ok; the player page still ranks the channel's other sources.
+  const probeQueueRef = useRef<string[]>([]);
+  const queuedRef = useRef<Set<string>>(new Set());
+  const probingRef = useRef<Set<string>>(new Set());
+  const workersStartedRef = useRef(false);
+  const streamsByChannelRef = useRef(streamsByChannel);
+  streamsByChannelRef.current = streamsByChannel;
+
+  const channelNeedsProbe = useCallback((channelId: string) => {
+    const channelStreams = streamsByChannelRef.current.get(channelId);
+    if (!channelStreams) return false;
+    const cache = healthRef.current as Map<string, StreamHealth>;
+    const now = Date.now();
+    return channelStreams.some(
+      (stream) =>
+        !isYouTubeUrl(stream.url) && !freshHealth(cache, stream.url, now)
+    );
+  }, []);
+
+  const enqueueChannels = useCallback(
+    (ids: string[], front = false) => {
+      const wanted = ids.filter(
+        (id) => !probingRef.current.has(id) && channelNeedsProbe(id)
+      );
+      if (wanted.length === 0) return;
+      const wantedSet = new Set(wanted);
+      const fresh = wanted.filter((id) => !queuedRef.current.has(id));
+      fresh.forEach((id) => queuedRef.current.add(id));
+      if (front) {
+        // New and already-queued ids alike move to the front, in order.
+        probeQueueRef.current = [
+          ...wantedSet,
+          ...probeQueueRef.current.filter((id) => !wantedSet.has(id)),
+        ];
+      } else {
+        probeQueueRef.current = [...probeQueueRef.current, ...fresh];
+      }
+    },
+    [channelNeedsProbe]
+  );
+
+  const probeChannelsNow = useCallback(
+    (ids: string[]) => enqueueChannels(ids, true),
+    [enqueueChannels]
+  );
+
+  useEffect(() => {
+    if (workersStartedRef.current) return;
+    workersStartedRef.current = true;
+
+    const probeChannel = async (channelId: string) => {
+      const channelStreams = streamsByChannelRef.current.get(channelId) || [];
+      for (const stream of channelStreams) {
+        if (isYouTubeUrl(stream.url)) continue;
+        const cache = healthRef.current as Map<string, StreamHealth>;
+        if (freshHealth(cache, stream.url)) continue;
+        const result = await probeStreamUrl(stream.url);
+        recordStreamResult(stream.url, result.status === 'ok', result.latencyMs);
+        if (result.status === 'ok') break;
+      }
+    };
+
+    const worker = async () => {
+      // Runs for the app's lifetime; pauses itself when the tab hides.
+      for (;;) {
+        if (document.hidden) {
+          await sleep(1000);
+          continue;
+        }
+        const channelId = probeQueueRef.current.shift();
+        if (!channelId) {
+          await sleep(400);
+          continue;
+        }
+        queuedRef.current.delete(channelId);
+        if (!channelNeedsProbe(channelId)) continue;
+        probingRef.current.add(channelId);
+        try {
+          await probeChannel(channelId);
+        } finally {
+          probingRef.current.delete(channelId);
+        }
+      }
+    };
+
+    for (let i = 0; i < PROBE_WORKERS; i++) void worker();
+  }, [channelNeedsProbe, recordStreamResult]);
+
+  // Catalogue load (and the later JioTV append): favorites/history first,
+  // then the catalogue in stored order, which is homepage preview order.
+  useEffect(() => {
+    if (channels.length === 0) return;
+    enqueueChannels([
+      ...settings.favorites,
+      ...settings.watchHistory.map((item) => item.channelId),
+      ...channels.map((channel) => channel.id),
+    ]);
+  }, [channels, settings.favorites, settings.watchHistory, enqueueChannels]);
+
+  // Whatever the user searches or filters to gets checked next.
+  useEffect(() => {
+    enqueueChannels(
+      filteredChannels.map((channel) => channel.id),
+      true
+    );
+  }, [filteredChannels, enqueueChannels]);
 
   const visibleChannels = useMemo(() => {
     const shouldShowFullList = Boolean(selectedCategory || searchQuery.trim() || selectedLanguage);
@@ -310,17 +650,20 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setItemsToShow((prev) => prev + PAGE_SIZE);
   }, []);
 
+  // Reset paging only when the user changes what they are looking at.
+  // (Depending on visibleChannels here fought infinite scroll: every
+  // background health flush produced a new list and reset the count.)
   useEffect(() => {
     setItemsToShow(PAGE_SIZE);
-  }, [visibleChannels]);
+  }, [searchQuery, selectedCategory, selectedLanguage, settings.ui.workingOnly]);
 
   const getChannelById = useCallback((id: string) => {
     return channels.find((c) => c.id === id);
   }, [channels]);
 
   const getStreamsForChannel = useCallback((channelId: string) => {
-    return streams.filter((s) => s.channel === channelId);
-  }, [streams]);
+    return streamsByChannel.get(channelId) || [];
+  }, [streamsByChannel]);
 
   const value = useMemo(() => ({
     channels,
@@ -337,6 +680,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
     loadMoreChannels,
     getChannelById,
     getStreamsForChannel,
+    streamHealth,
+    recordStreamResult,
+    clearStreamHealth,
+    probeChannelsNow,
     searchQuery,
     setSearchQuery,
     selectedCategory,
@@ -347,6 +694,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     channels, streams, categories, languages, countries, loading,
     validChannels, filteredChannels, visibleChannels, displayChannels, hasMore, loadMoreChannels,
     getChannelById, getStreamsForChannel,
+    streamHealth, recordStreamResult, clearStreamHealth, probeChannelsNow,
     searchQuery, selectedCategory, selectedLanguage,
   ]);
 

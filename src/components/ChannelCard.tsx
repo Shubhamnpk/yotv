@@ -1,5 +1,5 @@
 import { memo, useState } from 'react';
-import { motion } from 'framer-motion';
+import { motion, useReducedMotion } from 'framer-motion';
 import { Play } from 'lucide-react';
 import type { Channel } from '../types';
 import useStore from '../store/useStore';
@@ -13,6 +13,13 @@ interface ChannelCardProps {
 
 function ChannelCard({ channel, onClick, viewMode = 'grid' }: ChannelCardProps) {
   const { settings, toggleFavorite } = useStore();
+  const reduceMotion = useReducedMotion();
+  const [coarsePointer] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      window.matchMedia('(pointer: coarse)').matches
+  );
+  const hoverScale = reduceMotion || coarsePointer ? undefined : { scale: 1.06 };
   const [imageError, setImageError] = useState(false);
   const isFavorite = settings.favorites.includes(channel.id);
   const initials = channel.name
@@ -34,11 +41,11 @@ function ChannelCard({ channel, onClick, viewMode = 'grid' }: ChannelCardProps) 
   if (viewMode === 'list') {
     return (
       <motion.div
-        layout
+        layout={!reduceMotion}
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: -10 }}
-        whileHover={{ x: 4 }}
+        whileHover={reduceMotion ? undefined : { x: 4 }}
         onClick={onClick}
         className="group flex items-center justify-between gap-4 rounded-xl border border-border/40 bg-card/40 p-3 shadow-sm transition-all duration-300 hover:border-primary/30 hover:bg-card/80 cursor-pointer"
       >
@@ -93,11 +100,11 @@ function ChannelCard({ channel, onClick, viewMode = 'grid' }: ChannelCardProps) 
   /* ── Netflix-style Grid Card ── */
   return (
     <motion.div
-      layout
+      layout={!reduceMotion}
       initial={{ opacity: 0, scale: 0.96 }}
       animate={{ opacity: 1, scale: 1 }}
       exit={{ opacity: 0, scale: 0.96 }}
-      whileHover={{ scale: 1.06, zIndex: 10 }}
+      whileHover={hoverScale ? { ...hoverScale, zIndex: 10 } : undefined}
       transition={{ duration: 0.18 }}
       className="group relative overflow-hidden rounded-lg cursor-pointer shadow-lg hover:shadow-2xl"
       onClick={onClick}
@@ -111,6 +118,7 @@ function ChannelCard({ channel, onClick, viewMode = 'grid' }: ChannelCardProps) 
             alt={channel.name}
             className="h-full w-full object-contain p-5 transition-transform duration-500 ease-out group-hover:scale-110"
             loading="lazy"
+            decoding="async"
             onError={() => setImageError(true)}
           />
         ) : logoFallback}
@@ -131,7 +139,7 @@ function ChannelCard({ channel, onClick, viewMode = 'grid' }: ChannelCardProps) 
             e?.stopPropagation();
             toggleFavorite(channel.id);
           }}
-          className="absolute top-2 right-2 opacity-0 transition-all duration-200 group-hover:opacity-100 z-10 scale-90 group-hover:scale-100"
+          className="absolute top-2 right-2 opacity-0 transition-all duration-200 group-hover:opacity-100 z-10 scale-90 group-hover:scale-100 pointer-coarse:opacity-100 pointer-coarse:scale-100"
         />
 
         {/* Play button */}

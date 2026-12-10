@@ -1,7 +1,9 @@
+import { useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X } from 'lucide-react';
 import type { Category, Language } from '../types';
 import { cn } from '../utils/cn';
+import { useData } from '../context/DataContext';
 
 interface MobileNavProps {
   isOpen: boolean;
@@ -14,6 +16,8 @@ interface MobileNavProps {
   onLanguageChange: (language: string | null) => void;
 }
 
+const MAX_LANGUAGES_SHOWN = 24;
+
 export default function MobileNav({
   isOpen,
   onClose,
@@ -24,6 +28,38 @@ export default function MobileNav({
   onCategoryChange,
   onLanguageChange,
 }: MobileNavProps) {
+  const { validChannels } = useData();
+
+  // The full iptv-org language list runs to hundreds of entries, which
+  // made this drawer an endless scroll. Show the languages channels
+  // actually broadcast in, most frequent first (plus the current pick).
+  const topLanguages = useMemo(() => {
+    const langByCode = new Map(
+      languages.map((language) => [language.code.toLowerCase(), language])
+    );
+    const counts = new Map<string, number>();
+    validChannels.forEach((channel) => {
+      (channel.languages || []).forEach((code) => {
+        const key = code.toLowerCase();
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      });
+    });
+    const ranked = [...counts.entries()]
+      .filter(([code]) => langByCode.has(code))
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, MAX_LANGUAGES_SHOWN)
+      .map(([code]) => langByCode.get(code) as Language);
+    const result = ranked.length > 0 ? ranked : languages.slice(0, MAX_LANGUAGES_SHOWN);
+    if (
+      selectedLanguage &&
+      !result.some((language) => language.code === selectedLanguage)
+    ) {
+      const selected = langByCode.get(selectedLanguage.toLowerCase());
+      if (selected) result.push(selected);
+    }
+    return result;
+  }, [languages, validChannels, selectedLanguage]);
+
   return (
     <AnimatePresence>
       {isOpen && (
@@ -40,17 +76,16 @@ export default function MobileNav({
             animate={{ x: 0 }}
             exit={{ x: '-100%' }}
             transition={{ type: 'spring', damping: 20 }}
-            className="fixed inset-y-0 left-0 w-64 bg-white dark:bg-gray-800 
+            className="pb-safe fixed inset-y-0 left-0 w-64 border-r border-border bg-card text-card-foreground
               shadow-xl z-50 lg:hidden overflow-y-auto"
           >
-            <div className="p-4 border-b dark:border-gray-700">
+            <div className="p-4 border-b border-border">
               <div className="flex items-center justify-between">
                 <h2 className="text-lg font-semibold">Filters</h2>
                 <button
                   onClick={onClose}
-                  className="p-2 text-gray-400 hover:text-gray-600 
-                    dark:hover:text-gray-300 rounded-lg hover:bg-gray-100 
-                    dark:hover:bg-gray-700"
+                  aria-label="Close filters"
+                  className="flex min-h-11 min-w-11 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -59,7 +94,7 @@ export default function MobileNav({
 
             <div className="p-4 space-y-6">
               <div className="space-y-3">
-                <h3 className="text-sm font-medium text-gray-500 dark:text-gray-400">
+                <h3 className="text-sm font-medium text-muted-foreground">
                   Categories
                 </h3>
                 <div className="space-y-1">
@@ -69,10 +104,10 @@ export default function MobileNav({
                       onClose();
                     }}
                     className={cn(
-                      'w-full px-3 py-2 text-left rounded-lg transition-colors',
+                      'flex min-h-11 w-full items-center px-3 py-2.5 text-left rounded-lg transition-colors',
                       selectedCategory === null
-                        ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400'
-                        : 'hover:bg-gray-100 dark:hover:bg-gray-700'
+                        ? 'bg-primary/10 text-primary'
+                        : 'text-foreground hover:bg-accent/60'
                     )}
                   >
                     All Categories
@@ -85,10 +120,10 @@ export default function MobileNav({
                         onClose();
                       }}
                       className={cn(
-                        'w-full px-3 py-2 text-left rounded-lg transition-colors',
+                        'flex min-h-11 w-full items-center px-3 py-2.5 text-left rounded-lg transition-colors',
                         selectedCategory === category.id
-                          ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400'
-                          : 'hover:bg-gray-100 dark:hover:bg-gray-700'
+                          ? 'bg-primary/10 text-primary'
+                          : 'text-foreground hover:bg-accent/60'
                       )}
                     >
                       {category.name}
@@ -98,7 +133,7 @@ export default function MobileNav({
               </div>
 
               <div className="space-y-3">
-                <h3 className="text-sm font-medium text-gray-500 dark:text-gray-400">
+                <h3 className="text-sm font-medium text-muted-foreground">
                   Languages
                 </h3>
                 <div className="space-y-1">
@@ -108,15 +143,15 @@ export default function MobileNav({
                       onClose();
                     }}
                     className={cn(
-                      'w-full px-3 py-2 text-left rounded-lg transition-colors',
+                      'flex min-h-11 w-full items-center px-3 py-2.5 text-left rounded-lg transition-colors',
                       selectedLanguage === null
-                        ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400'
-                        : 'hover:bg-gray-100 dark:hover:bg-gray-700'
+                        ? 'bg-primary/10 text-primary'
+                        : 'text-foreground hover:bg-accent/60'
                     )}
                   >
                     All Languages
                   </button>
-                  {languages.map((language) => (
+                  {topLanguages.map((language) => (
                     <button
                       key={language.code}
                       onClick={() => {
@@ -124,10 +159,10 @@ export default function MobileNav({
                         onClose();
                       }}
                       className={cn(
-                        'w-full px-3 py-2 text-left rounded-lg transition-colors',
+                        'flex min-h-11 w-full items-center px-3 py-2.5 text-left rounded-lg transition-colors',
                         selectedLanguage === language.code
-                          ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400'
-                          : 'hover:bg-gray-100 dark:hover:bg-gray-700'
+                          ? 'bg-primary/10 text-primary'
+                          : 'text-foreground hover:bg-accent/60'
                       )}
                     >
                       {language.name}
